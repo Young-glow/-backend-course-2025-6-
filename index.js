@@ -6,7 +6,7 @@ const path = require('path');
 program
   .requiredOption('-h, --host <host>', 'server address')
   .requiredOption('-p, --port <port>', 'server port')
-  .requiredOption('-c, --cache <cache>', 'path to cache directory');
+  .requiredOption('-c, --cache <cache>', 'cache directory');
 
 program.parse(process.argv);
 
@@ -16,12 +16,34 @@ if (!fs.existsSync(options.cache)) {
   fs.mkdirSync(options.cache, { recursive: true });
 }
 
+const inventory = new Map();
+
 const server = http.createServer((req, res) => {
-  res.statusCode = 200;
-  res.setHeader('Content-Type', 'text/plain');
-  res.end('Server is running');
+  if (req.url === '/register' && req.method === 'POST') {
+    let body = [];
+    req.on('data', (chunk) => body.push(chunk));
+    req.on('end', () => {
+      const data = Buffer.concat(body).toString();
+      if (!data.includes('name="inventory_name"')) {
+        res.writeHead(400);
+        return res.end('Bad Request');
+      }
+      const id = Date.now().toString();
+      inventory.set(id, { id, name: "Item", description: "Desc" });
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id }));
+    });
+    return;
+  }
+
+  if (req.url === '/RegisterForm.html' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end(fs.readFileSync('./RegisterForm.html'));
+    return;
+  }
+
+  res.writeHead(405);
+  res.end();
 });
 
-server.listen(options.port, options.host, () => {
-  console.log(`Server running at http://${options.host}:${options.port}/`);
-});
+server.listen(options.port, options.host);
