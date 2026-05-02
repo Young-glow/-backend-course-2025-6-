@@ -19,6 +19,8 @@ if (!fs.existsSync(options.cache)) {
 const inventory = new Map();
 
 const server = http.createServer((req, res) => {
+  const urlParts = req.url.split('/');
+
   if (req.url === '/register' && req.method === 'POST') {
     let body = [];
     req.on('data', (chunk) => body.push(chunk));
@@ -33,6 +35,23 @@ const server = http.createServer((req, res) => {
       res.writeHead(201, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ id }));
     });
+    return;
+  }
+
+  if (req.url === '/inventory' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(Array.from(inventory.values())));
+    return;
+  }
+
+  if (urlParts[1] === 'inventory' && urlParts[2] && req.method === 'GET' && !urlParts[3]) {
+    const item = inventory.get(urlParts[2]);
+    if (!item) {
+      res.writeHead(404);
+      return res.end('Not Found');
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(item));
     return;
   }
 
