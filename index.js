@@ -1,91 +1,147 @@
-const { program } = require('commander');
-const http = require('http');
+const express = require('express');
+const multer = require('multer');
+const { Command } = require('commander');
 const fs = require('fs');
 const path = require('path');
 
+const program = new Command();
 program
-  .requiredOption('-h, --host <host>', 'server address')
-  .requiredOption('-p, --port <port>', 'server port')
-  .requiredOption('-c, --cache <cache>', 'cache directory');
+  .requiredOption('-h, --host <host>', 'host')
+  .requiredOption('-p, --port <port>', 'port')
+  .requiredOption('-c, --cache <path>', 'cache');
 
 program.parse(process.argv);
-
 const options = program.opts();
 
-if (!fs.existsSync(options.cache)) fs.mkdirSync(options.cache, { recursive: true });
+const app = express();
+const upload = multer({ dest: options.cache });
+
+if (!fs.existsSync(options.cache)) {
+  fs.mkdirSync(options.cache, { recursive: true });
+}
 
 const inventory = new Map();
 
-const server = http.createServer((req, res) => {
-  const urlParts = req.url.split('/');
-  const id = urlParts[2];
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
-  if (req.url === '/register' && req.method === 'POST') {
-    let body = [];
-    req.on('data', chunk => body.push(chunk));
-    req.on('end', () => {
-      const buf = Buffer.concat(body);
-      const str = buf.toString();
-      if (!str.includes('name="inventory_name"')) {
-        res.writeHead(400);
-        return res.end();
-      }
-      const newId = Date.now().toString();
-      inventory.set(newId, { id: newId, name: "Item", description: "Desc", photo: `${newId}.jpg` });
-      fs.writeFileSync(path.join(options.cache, `${newId}.jpg`), buf);
-      res.writeHead(201);
-      res.end(JSON.stringify({ id: newId }));
-    });
-    return;
+// 1. Реєстрація (POST)
+app.post('/register', upload.single('photo'), (req, res) => {
+  const { inventory_name, description } = req.body || {};
+  const newId = Date.now().toString();
+  
+  if (req.file) {
+    const targetPath = path.join(options.cache, `${newId}.jpg`);
+    fs.renameSync(req.file.path, targetPath);
   }
 
-  if (req.url === '/search' && req.method === 'POST') {
-    let body = '';
-    req.on('data', chunk => body += chunk);
-    req.on('end', () => {
-      const searchId = new URLSearchParams(body).get('id');
-      const item = inventory.get(searchId);
-      if (!item) {
-        res.writeHead(404);
-        return res.end();
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(item));
-    });
-    return;
-  }
+  const newItem = {
+    id: newId,
+    inventory_name: inventory_name || "Unknown",
+    description: description || "No description",
+    photo: `/inventory/${newId}/photo`
+  };
 
-  if (urlParts[1] === 'inventory' && id) {
-    if (!inventory.has(id)) {
-      res.writeHead(404);
-      return res.end();
-    }
-    if (urlParts[3] === 'photo') {
-      const p = path.join(options.cache, `${id}.jpg`);
-      if (!fs.existsSync(p)) {
-        res.writeHead(404);
-        return res.end();
-      }
-      res.writeHead(200, { 'Content-Type': 'image/jpeg' });
-      fs.createReadStream(p).pipe(res);
-      return;
-    }
-    if (req.method === 'DELETE') {
-      inventory.delete(id);
-      res.writeHead(200);
-      res.end();
-      return;
-    }
-  }
-
-  if (req.url === '/RegisterForm.html' || req.url === '/SearchForm.html') {
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end(fs.readFileSync(`.${req.url}`));
-    return;
-  }
-
-  res.writeHead(405);
-  res.end();
+  inventory.set(newId, newItem);
+  res.status(201).json(newItem);
 });
 
-server.listen(options.port, options.host);
+// 2. Отримання всього списку (ВИПРАВЛЕНО: додано req)
+app.get('/inventory', (req, res) => {
+  res.json(Array.from(inventory.values()));
+});
+
+// 3. Отримання конкретної речі
+app.get('/inventory/:id', (req, res) => {
+  const item = inventory.get(req.params.id);
+  if (!item) return res.status(404).json({ error: "Not found" });
+  res.json(item);
+});
+
+// 4. Отримання фото
+app.get('/inventory/:id/photo', (req, res) => {
+  const photoPath = path.resolve(options.cache, `${req.params.id}.jpg`);
+  if (!fs.existsSync(photoPath)) return res.status(404).end();
+  res.sendFile(photoPath);
+});
+
+app.put('/inventory/:id/photo', upload.single('photo'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "No photo uploaded" });
+  
+  const photoPath = path.resolve(options.cache, `${req.params.id}.jpg`);
+  
+  // Перейменовуємо новий файл на місце старого
+  fs.renameSync(req.file.path, photoPath);
+  
+  res.json({ message: "Photo updated successfully" });
+});
+
+// 5. Оновлення даних (PUT)
+app.put('/inventory/:id', (req, res) => {
+  const item = inventory.get(req.params.id);
+  if (!item) return res.status(404).json({ error: "Not found" });
+  
+  const { inventory_name, description } = req.body;
+  if (inventory_name) item.inventory_name = inventory_name;
+  if (description) item.description = description;
+  
+  res.json(item);
+});
+
+// 6. Видалення (DELETE)
+app.delete('/inventory/:id', (req, res) => {
+  const photoPath = path.join(options.cache, `${req.params.id}.jpg`);
+  if (fs.existsSync(photoPath)) fs.unlinkSync(photoPath);
+  inventory.delete(req.params.id);
+  res.json({ message: "Deleted" });
+});
+
+// 7. Пошук (POST)
+app.get('/search', (req, res) => {
+  const { id, includePhoto } = req.query; // Браузер кладе дані в query
+  const item = inventory.get(id);
+
+  if (!item) return res.status(404).json({ error: "Item not found" });
+
+  let result = { ...item };
+  if (includePhoto === 'on') {
+    result.description += ` (Фото: ${item.photo})`;
+  }
+  res.json(result);
+});
+
+app.post('/search', (req, res) => {
+  const { id, has_photo } = req.body;
+  const item = inventory.get(id);
+
+  if (!item) {
+    return res.status(404).json({ error: "Not found" });
+  }
+
+  let result = { ...item };
+  if (has_photo === 'true' || has_photo === true) {
+    result.description += ` (Фото: ${item.photo})`;
+  }
+
+  res.json(result);
+});
+
+// 8 та 9. Форми (GET)
+// 8. Форма реєстрації
+app.get('/RegisterForm.html', (req, res) => {
+  res.sendFile(path.join(__dirname, 'RegisterForm.html'));
+});
+
+// 9. Форма пошуку
+app.get('/SearchForm.html', (req, res) => {
+  res.sendFile(path.join(__dirname, 'SearchForm.html'));
+});
+
+// 10. Обробка неіснуючих методів
+app.use((req, res) => {
+  res.status(405).json({ error: "Method not allowed" });
+});
+
+app.listen(options.port, options.host, () => {
+  console.log(`Express server running at http://${options.host}:${options.port}/`);
+});
