@@ -16,6 +16,122 @@ const options = program.opts();
 const app = express();
 const upload = multer({ dest: options.cache });
 
+const swaggerUi = require('swagger-ui-express');
+
+const swaggerDocument = {
+  openapi: '3.0.0',
+  info: {
+    title: 'Inventory Service API',
+    version: '1.0.0',
+    description: 'API для керування інвентарем'
+  },
+  paths: {
+    '/register': {
+      post: {
+        summary: 'Реєстрація нового предмета',
+        requestBody: {
+          content: {
+            'multipart/form-data': {
+              schema: {
+                type: 'object',
+                properties: {
+                  inventory_name: { type: 'string' },
+                  description: { type: 'string' },
+                  photo: { type: 'string', format: 'binary' }
+                },
+                required: ['inventory_name', 'description', 'photo']
+              }
+            }
+          }
+        },
+        responses: { 201: { description: 'Створено' } }
+      }
+    },
+    '/inventory': {
+      get: {
+        summary: 'Отримати весь список',
+        responses: { 200: { description: 'Успішно' } }
+      }
+    },
+    '/inventory/{id}': {
+      get: {
+        summary: 'Отримати предмет за ID',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Успішно' }, 404: { description: 'Не знайдено' } }
+      },
+      put: {
+        summary: 'Оновити текстові дані предмета',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  inventory_name: { type: 'string' },
+                  description: { type: 'string' }
+                }
+              }
+            }
+          }
+        },
+        responses: { 200: { description: 'Оновлено' } }
+      },
+      delete: {
+        summary: 'Видалити предмет',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Видалено' } }
+      }
+    },
+    '/inventory/{id}/photo': {
+      get: {
+        summary: 'Отримати фото предмета',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { 200: { description: 'Фото' } }
+      },
+      put: {
+        summary: 'Update photo of inventory item',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          content: {
+            'multipart/form-data': {
+              schema: {
+                type: 'object',
+                properties: {
+                  photo: { type: 'string', format: 'binary' }
+                }
+              }
+            }
+          }
+        },
+        responses: { 200: { description: 'Фото оновлено' } }
+      }
+    },
+    '/search': {
+      post: {
+        summary: 'Пошук предмета (POST x-www-form-urlencoded)',
+        requestBody: {
+          content: {
+            'application/x-www-form-urlencoded': {
+              schema: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string', description: 'ID предмета для пошуку' },
+                  has_photo: { type: 'string', description: 'Чи додавати фото (true/false)' }
+                },
+                required: ['id']
+              }
+            }
+          }
+        },
+        responses: { 200: { description: 'Знайдено' } }
+      }
+    }
+  }
+};
+
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+
 if (!fs.existsSync(options.cache)) {
   fs.mkdirSync(options.cache, { recursive: true });
 }
@@ -25,7 +141,6 @@ const inventory = new Map();
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// 1. Реєстрація (POST)
 app.post('/register', upload.single('photo'), (req, res) => {
   const { inventory_name, description } = req.body || {};
   const newId = Date.now().toString();
@@ -46,19 +161,16 @@ app.post('/register', upload.single('photo'), (req, res) => {
   res.status(201).json(newItem);
 });
 
-// 2. Отримання всього списку (ВИПРАВЛЕНО: додано req)
 app.get('/inventory', (req, res) => {
   res.json(Array.from(inventory.values()));
 });
 
-// 3. Отримання конкретної речі
 app.get('/inventory/:id', (req, res) => {
   const item = inventory.get(req.params.id);
   if (!item) return res.status(404).json({ error: "Not found" });
   res.json(item);
 });
 
-// 4. Отримання фото
 app.get('/inventory/:id/photo', (req, res) => {
   const photoPath = path.resolve(options.cache, `${req.params.id}.jpg`);
   if (!fs.existsSync(photoPath)) return res.status(404).end();
@@ -69,14 +181,12 @@ app.put('/inventory/:id/photo', upload.single('photo'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: "No photo uploaded" });
   
   const photoPath = path.resolve(options.cache, `${req.params.id}.jpg`);
-  
-  // Перейменовуємо новий файл на місце старого
+
   fs.renameSync(req.file.path, photoPath);
   
   res.json({ message: "Photo updated successfully" });
 });
 
-// 5. Оновлення даних (PUT)
 app.put('/inventory/:id', (req, res) => {
   const item = inventory.get(req.params.id);
   if (!item) return res.status(404).json({ error: "Not found" });
@@ -88,7 +198,6 @@ app.put('/inventory/:id', (req, res) => {
   res.json(item);
 });
 
-// 6. Видалення (DELETE)
 app.delete('/inventory/:id', (req, res) => {
   const photoPath = path.join(options.cache, `${req.params.id}.jpg`);
   if (fs.existsSync(photoPath)) fs.unlinkSync(photoPath);
@@ -96,9 +205,8 @@ app.delete('/inventory/:id', (req, res) => {
   res.json({ message: "Deleted" });
 });
 
-// 7. Пошук (POST)
 app.get('/search', (req, res) => {
-  const { id, includePhoto } = req.query; // Браузер кладе дані в query
+  const { id, includePhoto } = req.query; 
   const item = inventory.get(id);
 
   if (!item) return res.status(404).json({ error: "Item not found" });
@@ -126,18 +234,14 @@ app.post('/search', (req, res) => {
   res.json(result);
 });
 
-// 8 та 9. Форми (GET)
-// 8. Форма реєстрації
 app.get('/RegisterForm.html', (req, res) => {
   res.sendFile(path.join(__dirname, 'RegisterForm.html'));
 });
 
-// 9. Форма пошуку
 app.get('/SearchForm.html', (req, res) => {
   res.sendFile(path.join(__dirname, 'SearchForm.html'));
 });
 
-// 10. Обробка неіснуючих методів
 app.use((req, res) => {
   res.status(405).json({ error: "Method not allowed" });
 });
